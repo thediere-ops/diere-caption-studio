@@ -1,14 +1,26 @@
-app = "diere-jamak"
-primary_region = "nrt"
+# fly.toml app configuration file generated for diere-jamak on 2026-11-30T10:42:03Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'diere-jamak'
+primary_region = 'nrt'
+
+[build]
+[[mounts]]
+  source = 'caption_data'
+  destination = '/data'
+  initial_size = '1GB'
+  snapshot_retention = 5
+
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "off"
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 1
 
-[mounts]
-  source = "caption_data"
-  destination = "/data"
-  initial_size = "1GB"
-  snapshot_retention = 5
+[[vm]]
+  memory = '1gb'
+  cpu_kind = 'shared'
+  cpus = 1
