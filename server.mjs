@@ -7,14 +7,19 @@ import path from 'node:path';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hosted = process.env.NODE_ENV === 'production' || Boolean(process.env.MONGODB_URI);
 const password = process.env.EDITOR_PASSWORD || (!hosted && (await readFile(path.join(root,'.env.editor'),'utf8')).trim());
-if (!password || (hosted && !process.env.MONGODB_URI)) throw Error('Configure an editor password and hosted MongoDB connection');
+if (!password) throw Error('Set EDITOR_PASSWORD before starting the editor');
 const port = Number(process.env.PORT || 4318);
-const filename = path.join(root,'.captions.json');
+const storageDir=process.env.CAPTION_DATA_DIR || (hosted?'/data':root);
+if(hosted && !process.env.MONGODB_URI && process.env.FLY_APP_NAME){
+  const mounts=await readFile('/proc/self/mountinfo','utf8');
+  if(!mounts.split('\n').some(line=>line.split(' ')[4]===storageDir))throw Error('Caption volume must be mounted');
+}
+const filename = path.join(storageDir,'.captions.json');
 const pages = new Map(), streams = new Map(), sessions = new Map();
 const listeners = new Set();
 let version = randomUUID();
 let collection;
-if (hosted) {
+if (process.env.MONGODB_URI) {
   const { MongoClient } = await import('mongodb');
   const client = await new MongoClient(process.env.MONGODB_URI).connect();
   collection = client.db('diere_caption_studio_v1').collection('pages');
@@ -115,6 +120,7 @@ async function handle(req,res){
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
+
 
 
 

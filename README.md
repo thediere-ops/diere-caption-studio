@@ -12,7 +12,4 @@
 
 ## 서버 배포
 
-Dockerfile과 fly.toml은 새 Fly 앱용입니다. MongoDB 연결 주소는 서버 시크릿 MONGODB_URI에, 편집기 비밀번호는 EDITOR_PASSWORD에 설정합니다. 동일한 MongoDB 클러스터에서 전용 데이터베이스 diere_caption_studio_v1의 pages 컬렉션만 사용합니다. DB 계정 권한은 해당 데이터베이스의 readWrite로 제한할 수 있습니다. 자막 원문과 시크릿은 Git에 저장하지 않습니다.
-
-새 앱을 생성하고 시크릿을 설정한 뒤 이 디렉터리에서 fly deploy --ha=false 명령으로 서버 한 대를 배포합니다. 실시간 연결과 편집 세션은 단일 서버에서 관리합니다. 방송용 주소를 가진 사람은 해당 페이지의 자막을 볼 수 있습니다.
-
+Fly 앱 diere-jamak은 도쿄 리전의 단일 머신과 /data에 마운트한 1GB 볼륨 caption_data를 사용합니다. EDITOR_PASSWORD는 Fly Secrets에 설정합니다. 기존 운영 DB 연결 정보는 필요하지 않습니다. fly deploy --ha=false로 배포하고 볼륨 마운트를 확인하세요. 자막과 페이지별 글꼴 설정은 볼륨에 저장됩니다. OBS와 편집기의 PC에 같은 서체가 설치되어 있으면 같은 글꼴로 출력됩니다.
