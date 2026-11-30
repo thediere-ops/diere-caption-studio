@@ -1,3 +1,4 @@
+import {controls,validSetting} from './typography.js';
 import http from 'node:http';
 import { randomUUID, timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
@@ -36,7 +37,7 @@ async function save(page) {
   for(const notify of listeners)notify();
   for(const stream of streams.get(page._id) || []) stream.write(frame(page));
 }
-function frame(p) {return 'data: '+JSON.stringify({text:p.text,style:p.style,size:p.size,align:p.align,visible:p.visible})+'\n\n';}
+function frame(p) {return 'data: '+JSON.stringify({text:p.text,style:p.style,size:p.size,align:p.align,visible:p.visible,...Object.fromEntries(Object.keys(controls).map(k=>[k,p[k]]))})+'\n\n';}
 if (!pages.size) await save({...fresh(),name:'메인 자막'});
 let pending=Promise.resolve();
 function queue(fn){const result=pending.then(fn);pending=result.catch(()=>{});return result;}
@@ -47,7 +48,7 @@ async function handle(req,res){
   if(!hosted && !['localhost','127.0.0.1'].includes((req.headers.host||'').split(':')[0])) return send(403,{});
   const url=new URL(req.url,'http://localhost');
   const route=url.pathname;
-  if(req.method==='GET' && ['/','/index.html','/studio.js','/style.css','/overlay'].includes(route)){
+  if(req.method==='GET' && ['/','/index.html','/studio.js','/typography.js','/style.css','/overlay'].includes(route)){
     const file=route==='/overlay'?'overlay.html':route==='/'?'index.html':route.slice(1);
     return send(200,await readFile(path.join(root,file)),file.endsWith('js')?'text/javascript':file.endsWith('css')?'text/css':'text/html');
   }
@@ -98,8 +99,9 @@ async function handle(req,res){
   if(route.startsWith('/pages/') && ['PATCH','PUT'].includes(req.method)){
     const p=pages.get(route.slice(7));if(!p)return send(404,{});
     if(!body || typeof body!=='object' || Array.isArray(body))return send(400,{});
-    const keys=['text','name','style','size','align','visible'];
+    const keys=['text','name','style','size','align','visible',...Object.keys(controls)];
     const patch=Object.fromEntries(keys.filter(k=>Object.hasOwn(body,k)).map(k=>[k,body[k]]));
+    if(Object.keys(controls).some(k=>Object.hasOwn(patch,k) && !validSetting(k,patch[k])))return send(400,{});
     if(!Object.keys(patch).length)return send(400,{});
     const {text,name,style,size,align,visible}=req.method==='PATCH'?{...p,...patch}:patch;
     if(typeof text!=='string'||text.length>2000||typeof name!=='string'||name.length>64||!Number.isInteger(style)||style<0||style>5||!Number.isInteger(size)||size<32||size>160||!['left','center','right'].includes(align)||typeof visible!=='boolean')return send(400,{});
@@ -113,3 +115,6 @@ async function handle(req,res){
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
+
+
+

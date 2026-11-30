@@ -1,8 +1,16 @@
+import {controls,fonts,typography} from './typography.js';
 const $=id=>document.getElementById(id);
 function paint(element,p){
   element.textContent=p.visible?p.text:'';
   element.className='caption s'+p.style;
-  element.style.textAlign=p.align;
+  const t=typography(p);
+  Object.assign(element.style,{
+    textAlign:p.align,fontFamily:fonts[t.family][1],fontWeight:t.weight,
+    fontStyle:t.italic?'italic':'normal',textDecoration:t.underline?'underline':'none',
+    color:t.fill,letterSpacing:t.tracking/100+'em',lineHeight:String(t.leading/100),
+    webkitTextStroke:t.stroke/100+'em '+t.edge,
+    textShadow:t.offset||t.blur?'0 '+t.offset/100+'em '+t.blur/100+'em '+t.shade:'none'
+  });
   element.style.setProperty('--font',(p.size/19.2)+'cqw');
 }
 if(location.pathname==='/overlay'){
@@ -32,7 +40,32 @@ if(location.pathname==='/overlay'){
       b.setAttribute('aria-pressed',p===current);b.onclick=()=>select(p);return b;
     }));
   }
+  const panel=$('font-panel');
+  for(const [key,spec] of Object.entries(controls)){
+    const label=document.createElement('label'),input=document.createElement(spec.options?'select':'input');
+    label.htmlFor=input.id='font-'+key;
+    label.textContent=spec.label;
+    if(spec.options){
+      for(const [value,title] of Object.entries(spec.options))input.add(new Option(title,value));
+    }else{
+      input.type=spec.type||'range';
+      if(input.type==='range'){
+        Object.assign(input,{min:spec.min,max:spec.max,step:spec.step});
+        const output=document.createElement('output');
+        output.id='value-'+key;label.append(output);
+      }
+    }
+    input.oninput=()=>change(key,input.type==='checkbox'?input.checked:input.type==='range'?input.valueAsNumber:input.value);
+    panel.append(label,input);
+  }
   function preview(){
+    const values=typography(current);
+    for(const [key,spec] of Object.entries(controls)){
+      const input=$('font-'+key);
+      if(spec.type==='checkbox')input.checked=values[key];
+      else if(input.value!==String(values[key]))input.value=values[key];
+      if(spec.unit)$('value-'+key).textContent=values[key]+spec.unit;
+    }
     $('title').textContent=current.name||'이름 없는 자막';$('px').textContent=current.size+' px';
     paint(document.querySelector('.caption'),current);
     [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===current.style));
@@ -88,8 +121,10 @@ if(location.pathname==='/overlay'){
     finally{busy=false;inflight=null;}
   }
   function change(key,value){
-    current[key]=value;preview();if(key==='name')nav();
-    dirty.set(current._id,{...dirty.get(current._id),[key]:value});status('반영 중');flush();
+    const patch={[key]:value};
+    if(key==='style')for(const field of Object.keys(controls))patch[field]=null;
+    Object.assign(current,patch);preview();if(key==='name')nav();
+    dirty.set(current._id,{...dirty.get(current._id),...patch});status('반영 중');flush();
   }
   for(const [id,key] of [['words','text'],['align','align'],['name','name']])$(id).oninput=()=>change(key,$(id).value);
   $('size').oninput=()=>change('size',Number($('size').value));
@@ -127,3 +162,6 @@ if(location.pathname==='/overlay'){
   window.addEventListener('beforeunload',e=>{if(dirty.size||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
+
+
