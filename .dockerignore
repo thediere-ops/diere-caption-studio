@@ -1,0 +1,4 @@
+.captions.json*
+.env*
+node_modules/
+.git/

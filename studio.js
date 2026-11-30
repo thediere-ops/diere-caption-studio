@@ -1,0 +1,75 @@
+const $=id=>document.getElementById(id);
+function paint(element,p){
+  element.textContent=p.visible?p.text:'';
+  element.className='caption s'+p.style;
+  element.style.textAlign=p.align;
+  element.style.setProperty('--font',(p.size/19.2)+'cqw');
+}
+if(location.pathname==='/overlay'){
+  const id=location.hash.slice(1);
+  if(/^[a-f0-9-]{36}$/.test(id)){
+    const feed=new EventSource('/live/'+id);
+    feed.onmessage=e=>paint(document.querySelector('.caption'),JSON.parse(e.data));
+  }
+}else{
+  let pages=[],current,busy=false,timer;
+  const dirty=new Map();
+  const status=t=>$('status').textContent=t;
+  const names=['클래식','허니 골드','민트','로즈','라벤더','시네마'];
+  async function api(path,method='GET',data){
+    const options={method};
+    if(data){options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data);}
+    const r=await fetch(path,options);
+    if(r.status===401){$('login').hidden=false;$('studio').hidden=true;throw Error('편집 비밀번호를 입력하세요');}
+    if(!r.ok)throw Error('연결을 확인하세요');
+    return r.json();
+  }
+  function nav(){
+    $('pages').replaceChildren(...pages.map(p=>{
+      const b=document.createElement('button');b.textContent=p.name||'이름 없는 자막';
+      b.setAttribute('aria-pressed',p===current);b.onclick=()=>select(p);return b;
+    }));
+  }
+  function preview(){
+    $('title').textContent=current.name||'이름 없는 자막';$('px').textContent=current.size+' px';
+    paint(document.querySelector('.caption'),current);
+    [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===current.style));
+  }
+  function select(p){
+    current=p;
+    for(const [id,key] of [['words','text'],['size','size'],['align','align'],['name','name']])$(id).value=p[key];
+    $('visible').checked=p.visible;nav();preview();
+  }
+  async function flush(){
+    if(busy||!dirty.size)return;
+    busy=true;
+    try{
+      while(dirty.size){
+        const [id,snapshot]=dirty.entries().next().value;
+        await api('/pages/'+id,'PUT',snapshot);
+        if(dirty.get(id)===snapshot)dirty.delete(id);
+      }
+      status('저장됨');
+    }catch(e){status(e.message);clearTimeout(timer);timer=setTimeout(flush,1600);}
+    finally{busy=false;}
+  }
+  function change(key,value){
+    current[key]=value;preview();if(key==='name')nav();
+    dirty.set(current._id,{...current});status('반영 중');flush();
+  }
+  for(const [id,key] of [['words','text'],['align','align'],['name','name']])$(id).oninput=()=>change(key,$(id).value);
+  $('size').oninput=()=>change('size',Number($('size').value));
+  $('visible').onchange=()=>change('visible',$('visible').checked);
+  names.forEach((name,i)=>{
+    const b=document.createElement('button'),s=document.createElement('span');
+    s.className='sample s'+i;s.textContent='가나다';b.append(s,name);b.onclick=()=>change('style',i);$('presets').append(b);
+  });
+  $('add').onclick=async()=>{try{const p=await api('/pages','POST',{});pages.push(p);select(p);$('words').focus();}catch(e){status(e.message);}};
+  $('copy').onclick=async()=>{const url=location.origin+'/overlay#'+current._id;try{await navigator.clipboard.writeText(url);status('OBS 주소 복사됨');}catch{prompt('OBS 브라우저 소스 주소',url);}};
+  async function load(){
+    try{pages=await api('/pages');$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
+  }
+  $('login').onsubmit=async e=>{e.preventDefault();try{await api('/login','POST',{password:$('password').value});$('password').value='';if(current){$('studio').hidden=false;$('login').hidden=true;await flush();}else await load();}catch{status('로그인 실패 · 비밀번호를 확인하세요');}};
+  window.addEventListener('beforeunload',e=>{if(dirty.size){e.preventDefault();e.returnValue='';}});
+  load();
+}
