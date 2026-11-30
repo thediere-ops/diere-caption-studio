@@ -17,6 +17,7 @@ if(hosted && !process.env.MONGODB_URI && process.env.FLY_APP_NAME){
 const filename = path.join(storageDir,'.captions.json');
 const pages = new Map(), streams = new Map(), sessions = new Map();
 const listeners = new Set();
+const removedPages=new Set();
 let version = randomUUID();
 let collection;
 if (process.env.MONGODB_URI) {
@@ -90,7 +91,7 @@ async function handle(req,res){
     if(!streams.has(id)) streams.set(id,new Set());
     streams.get(id).add(res);
     const timer=setInterval(()=>res.write(': ping\n\n'),15000);
-    res.on('close',()=>{streams.get(id).delete(res);clearInterval(timer);});
+    res.on('close',()=>{streams.get(id)?.delete(res);clearInterval(timer);});
     return;
   }
   let body={};
@@ -118,7 +119,7 @@ async function handle(req,res){
     const reply=()=>{
       cleanup();
       if(!(sessions.get(token)?.until>Date.now()))return send(401,{});
-      send(200,{version,pages:editorPages()});
+      send(200,{version,pages:editorPages(),removed:[...removedPages]});
     };
     const cleanup=()=>{clearTimeout(timeout);listeners.delete(reply);};
     const timeout=setTimeout(reply,25000);
@@ -129,6 +130,31 @@ async function handle(req,res){
   }
   if(route==='/pages' && req.method==='GET')return send(200,editorPages());
   if(route==='/pages' && req.method==='POST'){const p={...fresh(),name:'자막 '+(pages.size+1)};await queue(()=>save(p));return send(201,editorView(p,writer));}
+  if(route.startsWith('/pages/') && req.method==='DELETE'){
+    const id=route.slice('/pages/'.length);
+    await queue(async()=>{
+      if(!pages.has(id))return;
+      const next=new Map(pages);
+      next.delete(id);
+      const blank=next.size?null:{...fresh(),revision:1,name:'메인 자막'};
+      if(blank)next.set(blank._id,blank);
+      if(collection){
+        if(blank){await collection.insertOne(blank);pages.set(blank._id,blank);}
+        await collection.deleteOne({_id:id});
+      }else{
+        await writeFile(filename+'.tmp',JSON.stringify([...next.values()]));
+        await rename(filename+'.tmp',filename);
+      }
+      pages.delete(id);
+      if(blank)pages.set(blank._id,blank);
+      removedPages.add(id);
+      for(const res of streams.get(id)||[])res.end(frame({...fresh(),visible:false}));
+      streams.delete(id);
+      version=randomUUID();
+      for(const notify of listeners)notify();
+    });
+    return send(200,{pages:editorPages(),removed:[id]});
+  }
   if(route.startsWith('/revisions/') && req.method==='PATCH'){
     const id=route.slice('/revisions/'.length);
     if(typeof body?.text!=='string'||body.text.length>2000||typeof body.original!=='string'||typeof body.id!=='string')return send(400,{});
@@ -161,6 +187,7 @@ async function handle(req,res){
     if((Object.hasOwn(patch,'text') && (typeof text!=='string'||text.length>2000))||typeof name!=='string'||name.length>64||!Number.isInteger(style)||style<0||style>5||!Number.isInteger(size)||size<32||size>160||!['left','center','right'].includes(align)||typeof visible!=='boolean')return send(400,{});
     const updated=await queue(async()=>{
       const latest=pages.get(p._id);
+      if(!latest)return null;
       if(finishId && latest.commits?.includes(finishId))return latest;
       const next={...latest,...patch};
       if(Object.hasOwn(patch,'text')){
@@ -174,11 +201,13 @@ async function handle(req,res){
       await save(next);
       return next;
     });
-    return send(200,editorView(updated,writer));
+    return updated?send(200,editorView(updated,writer)):send(404,{});
   }
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
+
+
 
 
 

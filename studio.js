@@ -201,20 +201,48 @@ if(location.pathname==='/overlay'){
     if(renamed)nav();
     if(existing===current)select(current,false);
   }
+  const removedPages=new Set();
   function receive(remote){
+    if(removedPages.has(remote._id))return;
     if(!confirmed.has(remote._id) || confirmed.get(remote._id).revision<=remote.revision){
       for(const line of remote.parts||[])line.until=Date.now()+(line.waitMs||0);
       confirmed.set(remote._id,remote);
     }
     project(remote._id);
-  }  async function watch(session){
+  }
+  function syncPages(result){
+    for(const id of result.removed||[]){
+      removedPages.add(id);
+      confirmed.delete(id);
+    }
+    for(const p of result.pages)receive(p);
+    const before=pages.length;
+    pages=pages.filter(p=>!removedPages.has(p._id));
+    if(current && removedPages.has(current._id) && pages.length)select(pages[0]);
+    else if(pages.length!==before)nav();
+  }
+  $('delete-page').onclick=async()=>{
+    const selected=current;
+    if(!selected)return;
+    const name=selected.name||'이름 없는 자막';
+    let message='「'+name+'」 페이지를 삭제할까요?\n이 페이지의 자막이 삭제되고 해당 OBS 소스는 비워집니다.';
+    if(pages.length===1)message+='\n마지막 페이지를 삭제하면 빈 메인 자막 페이지가 생깁니다.';
+    if(!window.confirm(message))return;
+    $('delete-page').disabled=true;
+    try{
+      const result=await api('/pages/'+selected._id,'DELETE',{});
+      syncPages(result);status('페이지 삭제됨');
+    }catch(e){status(e.message);}
+    finally{$('delete-page').disabled=false;}
+  };
+  async function watch(session){
     let after='';
     while(token===session){
       try{
         const result=await api('/changes?after='+encodeURIComponent(after));
         if(token!==session)return;
         after=result.version;
-        for(const page of result.pages)receive(page);
+        syncPages(result);
       }catch(e){
         if(token!==session)return;
         status(e.message);await new Promise(resolve=>setTimeout(resolve,1200));
@@ -226,7 +254,9 @@ if(location.pathname==='/overlay'){
     busy=true;
     try{
       while(pending.length){
-        const op=pending[0];op.sent=true;
+        const op=pending[0];
+        if(removedPages.has(op.id)){pending.shift();continue;}
+        op.sent=true;
         const saved=await api('/pages/'+op.id,'PATCH',op.patch);
         pending.shift();receive(saved);
       }
@@ -287,6 +317,8 @@ if(location.pathname==='/overlay'){
   window.addEventListener('beforeunload',e=>{if(pending.length||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
+
 
 
 

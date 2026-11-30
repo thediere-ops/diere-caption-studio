@@ -1,6 +1,6 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>디에르 · 자막 스튜디오</title><link rel="stylesheet" href="/style.css">
 <header><div class="brand"><b class="mark">Cc</b> 디에르 <span>/</span> 자막 스튜디오</div><span id="status" role="status">연결 중</span></header>
-<main hidden id="studio"><aside><div class="row"><h2>자막 페이지</h2><button id="add" aria-label="자막 페이지 추가">＋</button></div><nav id="pages"></nav></aside>
+<main hidden id="studio"><aside><div class="row"><h2>자막 페이지</h2><button id="add" aria-label="자막 페이지 추가">＋</button></div><nav id="pages"></nav><button type="button" id="delete-page">선택한 페이지 삭제</button></aside>
 <section class="desk"><div class="row"><div class="page-heading"><h1 id="title"></h1><button type="button" id="rename">이름 변경</button><form id="rename-form" hidden><input id="page-name" aria-label="새 페이지 이름" maxlength="64" required><button type="submit">저장</button><button type="button" id="cancel-rename">취소</button></form></div><button class="primary" id="copy">OBS 주소 복사</button></div>
 <div class="monitor"><div class="rail">미리보기 <span>16:9</span></div><div class="stage"><div id="preview" class="canvas"><div class="caption"></div></div></div></div>
 <div class="card"><div class="row"><label for="words">공동 자막 입력</label><label class="toggle"><input id="visible" type="checkbox"> 방송에 표시</label></div>
@@ -8,6 +8,7 @@
 <p class="hint">Enter로 줄을 확정하고 다음 줄에 입력하세요. 기존 줄은 눌러서 수정한 뒤 Enter로 저장하세요.</p><p id="line-notice" role="status"></p></div><p class="hint">OBS에서 브라우저 소스를 추가하고 복사한 주소를 붙여넣으세요. 권장 크기는 1920 × 1080입니다.</p></section>
 <section class="settings"><h2>자막 스타일</h2><p class="sub">프리셋</p><div id="presets"></div><details open><summary>글꼴 세부 설정</summary><div id="font-panel"></div><p class="hint">글꼴은 OBS가 실행되는 PC에 설치된 서체를 사용합니다.</p></details><label for="size">글자 크기 <output id="px"></output></label><input type="range" id="size" min="32" max="160"><label for="align">가로 정렬</label><select id="align"><option value="left">왼쪽</option><option value="center">가운데</option><option value="right">오른쪽</option></select><label for="name">페이지 이름</label><input maxlength="64" id="name"></section></main>
 <form id="login"><h1>편집기 잠금 해제</h1><label>편집 비밀번호<input type="password" id="password" autofocus autocomplete="current-password" required></label><button class="primary">편집 시작</button></form><script type="module" src="/studio.js"></script></html>
+
 
 
 
