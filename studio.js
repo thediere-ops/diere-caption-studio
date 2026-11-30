@@ -144,7 +144,36 @@ if(location.pathname==='/overlay'){
     paint(document.querySelector('.caption'),current);
     [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===current.style));
   }
+  function endRename(restoreFocus=false){
+    $('rename-form').hidden=true;
+    $('title').hidden=false;
+    $('rename').hidden=false;
+    if(restoreFocus)$('rename').focus();
+  }
+  $('rename').onclick=()=>{
+    $('page-name').setCustomValidity('');
+    $('page-name').value=current.name;
+    $('title').hidden=true;
+    $('rename').hidden=true;
+    $('rename-form').hidden=false;
+    $('page-name').select();
+    $('page-name').focus();
+  };
+  $('rename-form').onsubmit=e=>{
+    e.preventDefault();
+    const name=$('page-name').value.trim();
+    if(!name){$('page-name').setCustomValidity('페이지 이름을 입력하세요.');$('page-name').reportValidity();return;}
+    if(name!==current.name)change('name',name);
+    endRename(true);
+  };
+  $('page-name').oninput=()=>$('page-name').setCustomValidity('');
+  $('page-name').onkeydown=e=>{
+    if(e.key==='Escape'){e.preventDefault();endRename(true);}
+    if(e.key==='Enter' && (e.isComposing||e.keyCode===229))e.preventDefault();
+  };
+  $('cancel-rename').onclick=()=>endRename(true);
   function select(p,refreshNav=true){
+    if(current!==p)endRename();
     current=p;
     for(const [id,key] of [['size','size'],['align','align'],['name','name']])if($(id).value!==String(p[key]))$(id).value=p[key];
     $('visible').checked=p.visible;if(refreshNav)nav();preview();
@@ -258,6 +287,7 @@ if(location.pathname==='/overlay'){
   window.addEventListener('beforeunload',e=>{if(pending.length||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
 
 
 
