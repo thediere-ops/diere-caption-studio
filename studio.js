@@ -30,8 +30,9 @@ if(location.pathname==='/overlay'){
   }
 }else{
   let pages=[],current,busy=false,timer,token;
-  const dirty=new Map();
-  let inflight;
+  const pending=[];
+  const confirmed=new Map();
+
   const status=t=>$('status').textContent=t;
   const names=['클래식','허니 골드','민트','로즈','라벤더','시네마'];
   async function api(path,method='GET',data){
@@ -69,70 +70,70 @@ if(location.pathname==='/overlay'){
     input.oninput=()=>change(key,input.type==='checkbox'?input.checked:input.type==='range'?input.valueAsNumber:input.value);
     panel.append(label,input);
   }
-  let revision=null, availabilityTimer, lastList='';
-  function lineOptions(){
-    const parts=current?.parts||[];
-    const selector=$('target-line');
-    $('line-tools').hidden=!parts.length || Boolean(revision);
-    const signature=JSON.stringify(parts.map(({id,text})=>[id,text]));
-    if(signature!==lastList){
-      const selected=selector.value;
-      selector.replaceChildren(...parts.map((line,i)=>new Option((i+1)+' · '+line.text,line.id)));
-      if(parts.some(line=>line.id===selected))selector.value=selected;
-      lastList=signature;
-    }
-    clearTimeout(availabilityTimer);
-    const line=parts.find(line=>line.id===selector.value);
-    const remaining=(line?.availableAt||0)-Date.now();
-    $('edit-line').disabled=!line || remaining>0;
-    $('edit-line').textContent=remaining>0?'입력 중…':'줄 수정';
-    if(remaining>0)availabilityTimer=setTimeout(lineOptions,remaining+10);
-  }
-  function stamp(page){
-    for(const line of page.parts||[])line.availableAt=Date.now()+(line.waitMs||0);
-    return page;
-  }
-  function closeRevision(){
-    revision=null;$('revision').hidden=true;lineOptions();
-  }
-  $('target-line').onchange=lineOptions;
-  $('edit-line').onclick=()=>{
-    const line=current.parts.find(line=>line.id===$('target-line').value);
-    if(!line)return;
-    revision={page:current._id,id:line.id,original:line.text};
-    $('revision-text').value=line.text;$('revision-note').textContent='';
-    $('revision').hidden=false;lineOptions();$('revision-text').focus();
-  };
-  $('cancel-line').onclick=closeRevision;
-  $('save-line').onclick=async()=>{
-    const draft=revision;
-    if(!draft)return;
-    $('save-line').disabled=true;
-    try{
-      const saved=await api('/revisions/'+draft.page,'PATCH',{id:draft.id,original:draft.original,text:$('revision-text').value});
-      receive(saved,{...(inflight?.id===draft.page?inflight.snapshot:{}),...dirty.get(draft.page)});
-      if(revision===draft)closeRevision();
-      status('수정 저장됨');
-    }catch(e){$('revision-note').textContent=e.message;}
-    finally{$('save-line').disabled=false;}
-  };
+  const rows=new Map();
+  let wake;
   function fitInput(input){
     input.style.height='auto';
     input.style.height=(input.scrollHeight+input.offsetHeight-input.clientHeight)+'px';
   }
-  function fitInputs(){
-    if(!current || $('studio').hidden)return;
-    fitInput($('all-words'));
-    fitInput($('words'));
+  function isEnter(e){return e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229;}
+  function makeRow(id,page){
+    const input=document.createElement('textarea');
+    input.rows=1;input.maxLength=2000;
+    let original=null,saving=false;
+    async function save(){
+      if(saving || original===null || input.value===original){if(!saving)original=null;return true;}
+      const text=input.value;
+      saving=true;input.readOnly=true;
+      try{
+        const saved=await api('/revisions/'+page,'PATCH',{id,original,text});
+        original=null;receive(saved);status('수정 저장됨');return true;
+      }catch(e){
+        $('line-notice').textContent=e.message+' 수정한 문구를 복사하거나 Esc로 최신 내용을 불러오세요.';
+        return false;
+      }finally{saving=false;if(current?._id===page)renderLines();}
+    }
+    input.onfocus=()=>{if(!input.readOnly && original===null)original=input.value;};
+    input.oninput=()=>{if(original===null)original=input.dataset.source;fitInput(input);};
+    input.onblur=save;
+    input.onkeydown=async e=>{
+      if(e.key==='Escape'){original=null;input.value=input.dataset.source;$('line-notice').textContent='';$('words').focus();}
+      if(isEnter(e)){e.preventDefault();if(await save())$('words').focus();}
+    };
+    $('shared-lines').append(input);
+    return {input,update(line,i){
+      input.dataset.source=line.text;
+      input.readOnly=saving || (!original && line.until>Date.now());
+      if(original===null || input.value===original){
+        input.value=line.text;
+        if(original!==null)original=line.text;
+      }
+      input.style.order=i;input.setAttribute('aria-label',(i+1)+'번째 자막 줄');
+      fitInput(input);
+    }};
   }
-  window.addEventListener('resize',fitInputs);
+  function renderLines(){
+    if(!current)return;
+    clearTimeout(wake);
+    const active=new Set(),parts=current.parts||[];
+    let next=Infinity,ownOrder=parts.length;
+    parts.forEach((line,i)=>{
+      if(line.mine){ownOrder=i;return;}
+      active.add(line.id);
+      if(!rows.has(line.id))rows.set(line.id,makeRow(line.id,current._id));
+      rows.get(line.id).update(line,i);
+      if(line.until>Date.now())next=Math.min(next,line.until);
+    });
+    for(const [id,row] of rows)if(!active.has(id)){row.input.remove();rows.delete(id);}
+    const words=$('words');
+    words.style.order=ownOrder;
+    if(words.value!==current.text)words.value=current.text;
+    fitInput(words);
+    if(Number.isFinite(next))wake=setTimeout(renderLines,Math.max(1,next-Date.now()+5));
+  }
+  window.addEventListener('resize',renderLines);
   function preview(){
-    lineOptions();
-    const shared=$('all-words');
-    const text=combinedText(current);
-    if(shared.value!==text)shared.value=text;
-    fitInputs();
-    const values=typography(current);
+    renderLines();    const values=typography(current);
     for(const [key,spec] of Object.entries(controls)){
       const input=$('font-'+key);
       if(spec.type==='checkbox')input.checked=values[key];
@@ -143,34 +144,48 @@ if(location.pathname==='/overlay'){
     paint(document.querySelector('.caption'),current);
     [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===current.style));
   }
-  function select(p){
-    current=p;closeRevision();
-    for(const [id,key] of [['words','text'],['size','size'],['align','align'],['name','name']])$(id).value=p[key];
-    $('visible').checked=p.visible;nav();preview();
+  function select(p,refreshNav=true){
+    current=p;
+    for(const [id,key] of [['size','size'],['align','align'],['name','name']])if($(id).value!==String(p[key]))$(id).value=p[key];
+    $('visible').checked=p.visible;if(refreshNav)nav();preview();
   }
-  function receive(remote,local={}){
-    stamp(remote);
-    let p=pages.find(item=>item._id===remote._id);
-    if(!p){pages.push({...remote});nav();return;}
-    if((p.revision||0)>(remote.revision||0))return;
-    const oldName=p.name;
-    Object.assign(p,remote,local);
-    if(oldName!==p.name)nav();
-    if(p!==current)return;
-    for(const [id,key] of [['words','text'],['size','size'],['align','align'],['name','name']]){
-      if($(id).value!==String(p[key]))$(id).value=p[key];
+  function project(id){
+    const source=confirmed.get(id);
+    const p={...source,parts:(source.parts||[]).map(line=>({...line}))};
+    for(const op of pending){
+      if(op.id!==id)continue;
+      const {finishId,...patch}=op.patch;
+      if(finishId && p.parts.some(line=>line.id===finishId))continue;
+      Object.assign(p,patch);
+      if(Object.hasOwn(patch,'text')){
+        const at=p.parts.findIndex(line=>line.mine);
+        const part={id:finishId||p.parts[at]?.id||'draft',mine:!finishId,text:patch.text};
+        if(!patch.text.trim()){if(at>=0)p.parts.splice(at,1);}
+        else if(at<0)p.parts.push(part);else p.parts[at]=part;
+        if(finishId)p.text='';
+      }
     }
-    $('visible').checked=p.visible;
-    preview();
+    let existing=pages.find(item=>item._id===id);
+    if(!existing){pages.push(p);nav();return;}
+    const renamed=existing.name!==p.name;
+    Object.assign(existing,p);
+    if(renamed)nav();
+    if(existing===current)select(current,false);
   }
-  async function watch(session){
+  function receive(remote){
+    if(!confirmed.has(remote._id) || confirmed.get(remote._id).revision<=remote.revision){
+      for(const line of remote.parts||[])line.until=Date.now()+(line.waitMs||0);
+      confirmed.set(remote._id,remote);
+    }
+    project(remote._id);
+  }  async function watch(session){
     let after='';
     while(token===session){
       try{
         const result=await api('/changes?after='+encodeURIComponent(after));
         if(token!==session)return;
         after=result.version;
-        for(const page of result.pages)receive(page,{...(inflight?.id===page._id?inflight.snapshot:{}),...dirty.get(page._id)});
+        for(const page of result.pages)receive(page);
       }catch(e){
         if(token!==session)return;
         status(e.message);await new Promise(resolve=>setTimeout(resolve,1200));
@@ -178,29 +193,34 @@ if(location.pathname==='/overlay'){
     }
   }
   async function flush(){
-    if(busy||!dirty.size)return;
+    if(busy||!pending.length||!token)return;
     busy=true;
     try{
-      while(dirty.size){
-        const [id,snapshot]=dirty.entries().next().value;
-        inflight={id,snapshot};dirty.delete(id);
-        let saved;
-        try{saved=await api('/pages/'+id,'PATCH',snapshot);}
-        catch(e){dirty.set(id,{...snapshot,...dirty.get(id)});throw e;}
-        inflight=null;receive(saved,dirty.get(id));
-
+      while(pending.length){
+        const op=pending[0];op.sent=true;
+        const saved=await api('/pages/'+op.id,'PATCH',op.patch);
+        pending.shift();receive(saved);
       }
       status('저장됨');
     }catch(e){status(e.message);clearTimeout(timer);timer=setTimeout(flush,1600);}
-    finally{busy=false;inflight=null;}
+    finally{busy=false;}
+  }
+  function enqueue(patch){
+    const id=current._id,last=pending.at(-1);
+    if(last && !last.sent && last.id===id && !last.patch.finishId && !patch.finishId)Object.assign(last.patch,patch);
+    else pending.push({id,patch});
+    project(id);status('반영 중');flush();
   }
   function change(key,value){
     const patch={[key]:value};
     if(key==='style')for(const field of Object.keys(controls))patch[field]=null;
-    Object.assign(current,patch);preview();if(key==='name')nav();
-    dirty.set(current._id,{...dirty.get(current._id),...patch});status('반영 중');flush();
+    enqueue(patch);
   }
-  for(const [id,key] of [['words','text'],['align','align'],['name','name']])$(id).oninput=()=>change(key,$(id).value);
+  $('words').onkeydown=e=>{
+    if(!isEnter(e))return;
+    e.preventDefault();
+    if(e.target.value.trim())enqueue({text:e.target.value,finishId:crypto.randomUUID()});
+  };  for(const [id,key] of [['words','text'],['align','align'],['name','name']])$(id).oninput=()=>change(key,$(id).value);
   $('size').oninput=()=>change('size',Number($('size').value));
   $('visible').onchange=()=>change('visible',$('visible').checked);
   names.forEach((name,i)=>{
@@ -210,7 +230,7 @@ if(location.pathname==='/overlay'){
   $('add').onclick=async()=>{try{const p=await api('/pages','POST',{});receive(p);select(pages.find(item=>item._id===p._id));$('words').focus();}catch(e){status(e.message);}};
   $('copy').onclick=async()=>{const url=location.origin+'/overlay#'+current._id;try{await navigator.clipboard.writeText(url);status('OBS 주소 복사됨');}catch{prompt('OBS 브라우저 소스 주소',url);}};
   async function load(){
-    try{pages=(await api('/pages')).map(stamp);$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
+    try{pages=[];for(const page of await api('/pages'))receive(page);$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
   }
   let unlocking=false, autoTimer;
   async function unlock(){
@@ -235,9 +255,10 @@ if(location.pathname==='/overlay'){
     clearTimeout(autoTimer);
     if($('password').value.length===5)autoTimer=setTimeout(unlock,130);
   };
-  window.addEventListener('beforeunload',e=>{if(dirty.size||busy){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('beforeunload',e=>{if(pending.length||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
 
 
 

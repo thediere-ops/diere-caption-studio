@@ -46,11 +46,11 @@ function linesFor(page){
   return page.lines ?? (page.text ? [{owner:null,text:page.text}] : []);
 }
 function editorView(page,writer){
-  const {lines:stored,...view}=page;
+  const {lines:stored,commits,...view}=page;
   const lines=linesFor(page);
   view.parts=lines.map(line=>({
     id:lineId(line),mine:line.owner===writer || line.owner===null,text:line.text,
-    waitMs:Math.max(0,(line.changedAt||0)+3000-Date.now())
+    waitMs:line.owner==='finished'?0:Math.max(0,(line.changedAt||0)+3000-Date.now())
   }));
   view.text=view.parts.find(line=>line.mine)?.text ?? '';
   return view;
@@ -139,7 +139,7 @@ async function handle(req,res){
       const index=lines.findIndex(line=>lineId(line)===body.id);
       if(index<0 || lines[index].text!==body.original)return {status:409};
       const line=lines[index];
-      if(Date.now()<(line.changedAt||0)+3000)return {status:423};
+      if(line.owner!=='finished' && Date.now()<(line.changedAt||0)+3000)return {status:423};
       if(body.text.trim())lines[index]={...line,id:lineId(line),text:body.text,changedAt:Date.now()};
       else lines.splice(index,1);
       const next={...page,lines,text:lines.map(item=>item.text).join('\n')};
@@ -151,6 +151,8 @@ async function handle(req,res){
   if(route.startsWith('/pages/') && ['PATCH','PUT'].includes(req.method)){
     const p=pages.get(route.slice(7));if(!p)return send(404,{});
     if(!body || typeof body!=='object' || Array.isArray(body))return send(400,{});
+    const finishId=body.finishId;
+    if(finishId!==undefined && (typeof finishId!=='string'||!/^[a-f0-9-]{36}$/.test(finishId)||typeof body.text!=='string'))return send(400,{});
     const keys=['text','name','style','size','align','visible',...Object.keys(controls)];
     const patch=Object.fromEntries(keys.filter(k=>Object.hasOwn(body,k)).map(k=>[k,body[k]]));
     if(Object.keys(controls).some(k=>Object.hasOwn(patch,k) && !validSetting(k,patch[k])))return send(400,{});
@@ -159,9 +161,14 @@ async function handle(req,res){
     if((Object.hasOwn(patch,'text') && (typeof text!=='string'||text.length>2000))||typeof name!=='string'||name.length>64||!Number.isInteger(style)||style<0||style>5||!Number.isInteger(size)||size<32||size>160||!['left','center','right'].includes(align)||typeof visible!=='boolean')return send(400,{});
     const updated=await queue(async()=>{
       const latest=pages.get(p._id);
+      if(finishId && latest.commits?.includes(finishId))return latest;
       const next={...latest,...patch};
       if(Object.hasOwn(patch,'text')){
         next.lines=updateLine(latest,writer,patch.text);
+        if(finishId){
+          next.lines=next.lines.map(line=>line.owner===writer?{...line,owner:'finished',id:finishId,changedAt:0}:line);
+          next.commits=[...(latest.commits||[]).slice(-127),finishId];
+        }
         next.text=next.lines.map(line=>line.text).join('\n');
       }
       await save(next);
@@ -172,6 +179,7 @@ async function handle(req,res){
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
+
 
 
 
