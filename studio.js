@@ -1,13 +1,16 @@
 import {controls,fonts,typography} from './typography.js';
 const $=id=>document.getElementById(id);
-function paint(element,p){
+function combinedText(p){
   let display=p.text;
   if(p.parts){
     const lines=p.parts.map(line=>line.mine?p.text:line.text);
     if(!p.parts.some(line=>line.mine))lines.push(p.text);
     display=lines.filter(line=>line.trim()).join('\n');
   }
-  element.textContent=p.visible?display:'';
+  return display;
+}
+function paint(element,p){
+  element.textContent=p.visible?combinedText(p):'';
   element.className='caption s'+p.style;
   const t=typography(p);
   Object.assign(element.style,{
@@ -64,7 +67,21 @@ if(location.pathname==='/overlay'){
     input.oninput=()=>change(key,input.type==='checkbox'?input.checked:input.type==='range'?input.valueAsNumber:input.value);
     panel.append(label,input);
   }
+  function fitInput(input){
+    input.style.height='auto';
+    input.style.height=(input.scrollHeight+input.offsetHeight-input.clientHeight)+'px';
+  }
+  function fitInputs(){
+    if(!current || $('studio').hidden)return;
+    fitInput($('all-words'));
+    fitInput($('words'));
+  }
+  window.addEventListener('resize',fitInputs);
   function preview(){
+    const shared=$('all-words');
+    const text=combinedText(current);
+    if(shared.value!==text)shared.value=text;
+    fitInputs();
     const values=typography(current);
     for(const [key,spec] of Object.entries(controls)){
       const input=$('font-'+key);
@@ -170,6 +187,7 @@ if(location.pathname==='/overlay'){
   window.addEventListener('beforeunload',e=>{if(dirty.size||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
 
 
 
