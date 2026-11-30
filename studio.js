@@ -40,6 +40,8 @@ if(location.pathname==='/overlay'){
     if(token)options.headers.Authorization='Bearer '+token;
     const r=await fetch(path,options);
     if(r.status===401){token=null;$('login').hidden=false;$('studio').hidden=true;throw Error('편집 비밀번호를 입력하세요');}
+    if(r.status===409)throw Error('수정 중 원문이 바뀌었습니다. 취소 후 최신 줄을 다시 선택하세요.');
+    if(r.status===423)throw Error('아직 입력 중인 줄입니다. 잠시 후 다시 저장하세요.');
     if(!r.ok)throw Error('연결을 확인하세요');
     return r.json();
   }
@@ -67,6 +69,53 @@ if(location.pathname==='/overlay'){
     input.oninput=()=>change(key,input.type==='checkbox'?input.checked:input.type==='range'?input.valueAsNumber:input.value);
     panel.append(label,input);
   }
+  let revision=null, availabilityTimer, lastList='';
+  function lineOptions(){
+    const parts=current?.parts||[];
+    const selector=$('target-line');
+    $('line-tools').hidden=!parts.length || Boolean(revision);
+    const signature=JSON.stringify(parts.map(({id,text})=>[id,text]));
+    if(signature!==lastList){
+      const selected=selector.value;
+      selector.replaceChildren(...parts.map((line,i)=>new Option((i+1)+' · '+line.text,line.id)));
+      if(parts.some(line=>line.id===selected))selector.value=selected;
+      lastList=signature;
+    }
+    clearTimeout(availabilityTimer);
+    const line=parts.find(line=>line.id===selector.value);
+    const remaining=(line?.availableAt||0)-Date.now();
+    $('edit-line').disabled=!line || remaining>0;
+    $('edit-line').textContent=remaining>0?'입력 중…':'줄 수정';
+    if(remaining>0)availabilityTimer=setTimeout(lineOptions,remaining+10);
+  }
+  function stamp(page){
+    for(const line of page.parts||[])line.availableAt=Date.now()+(line.waitMs||0);
+    return page;
+  }
+  function closeRevision(){
+    revision=null;$('revision').hidden=true;lineOptions();
+  }
+  $('target-line').onchange=lineOptions;
+  $('edit-line').onclick=()=>{
+    const line=current.parts.find(line=>line.id===$('target-line').value);
+    if(!line)return;
+    revision={page:current._id,id:line.id,original:line.text};
+    $('revision-text').value=line.text;$('revision-note').textContent='';
+    $('revision').hidden=false;lineOptions();$('revision-text').focus();
+  };
+  $('cancel-line').onclick=closeRevision;
+  $('save-line').onclick=async()=>{
+    const draft=revision;
+    if(!draft)return;
+    $('save-line').disabled=true;
+    try{
+      const saved=await api('/revisions/'+draft.page,'PATCH',{id:draft.id,original:draft.original,text:$('revision-text').value});
+      receive(saved,{...(inflight?.id===draft.page?inflight.snapshot:{}),...dirty.get(draft.page)});
+      if(revision===draft)closeRevision();
+      status('수정 저장됨');
+    }catch(e){$('revision-note').textContent=e.message;}
+    finally{$('save-line').disabled=false;}
+  };
   function fitInput(input){
     input.style.height='auto';
     input.style.height=(input.scrollHeight+input.offsetHeight-input.clientHeight)+'px';
@@ -78,6 +127,7 @@ if(location.pathname==='/overlay'){
   }
   window.addEventListener('resize',fitInputs);
   function preview(){
+    lineOptions();
     const shared=$('all-words');
     const text=combinedText(current);
     if(shared.value!==text)shared.value=text;
@@ -94,11 +144,12 @@ if(location.pathname==='/overlay'){
     [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===current.style));
   }
   function select(p){
-    current=p;
+    current=p;closeRevision();
     for(const [id,key] of [['words','text'],['size','size'],['align','align'],['name','name']])$(id).value=p[key];
     $('visible').checked=p.visible;nav();preview();
   }
   function receive(remote,local={}){
+    stamp(remote);
     let p=pages.find(item=>item._id===remote._id);
     if(!p){pages.push({...remote});nav();return;}
     if((p.revision||0)>(remote.revision||0))return;
@@ -159,7 +210,7 @@ if(location.pathname==='/overlay'){
   $('add').onclick=async()=>{try{const p=await api('/pages','POST',{});receive(p);select(pages.find(item=>item._id===p._id));$('words').focus();}catch(e){status(e.message);}};
   $('copy').onclick=async()=>{const url=location.origin+'/overlay#'+current._id;try{await navigator.clipboard.writeText(url);status('OBS 주소 복사됨');}catch{prompt('OBS 브라우저 소스 주소',url);}};
   async function load(){
-    try{pages=await api('/pages');$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
+    try{pages=(await api('/pages')).map(stamp);$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
   }
   let unlocking=false, autoTimer;
   async function unlock(){
@@ -187,6 +238,7 @@ if(location.pathname==='/overlay'){
   window.addEventListener('beforeunload',e=>{if(dirty.size||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
 
 
 

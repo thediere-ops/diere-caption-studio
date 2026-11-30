@@ -48,15 +48,21 @@ function linesFor(page){
 function editorView(page,writer){
   const {lines:stored,...view}=page;
   const lines=linesFor(page);
-  view.parts=lines.map(line=>({mine:line.owner===writer || line.owner===null,text:line.text}));
+  view.parts=lines.map(line=>({
+    id:lineId(line),mine:line.owner===writer || line.owner===null,text:line.text,
+    waitMs:Math.max(0,(line.changedAt||0)+3000-Date.now())
+  }));
   view.text=view.parts.find(line=>line.mine)?.text ?? '';
   return view;
+}
+function lineId(line){
+  return line.id || createHash('sha256').update('line:'+(line.owner||'legacy')).digest('hex');
 }
 function updateLine(page,writer,text){
   const lines=[...linesFor(page)];
   const index=lines.findIndex(line=>line.owner===writer || line.owner===null);
   if(text.trim()){
-    const line={owner:writer,text};
+    const line={owner:writer,text,id:index<0?randomUUID():lineId(lines[index]),changedAt:Date.now()};
     if(index<0)lines.push(line);else lines[index]=line;
   }else if(index>=0)lines.splice(index,1);
   return lines;
@@ -123,6 +129,25 @@ async function handle(req,res){
   }
   if(route==='/pages' && req.method==='GET')return send(200,editorPages());
   if(route==='/pages' && req.method==='POST'){const p={...fresh(),name:'자막 '+(pages.size+1)};await queue(()=>save(p));return send(201,editorView(p,writer));}
+  if(route.startsWith('/revisions/') && req.method==='PATCH'){
+    const id=route.slice('/revisions/'.length);
+    if(typeof body?.text!=='string'||body.text.length>2000||typeof body.original!=='string'||typeof body.id!=='string')return send(400,{});
+    const result=await queue(async()=>{
+      const page=pages.get(id);
+      if(!page)return {status:404};
+      const lines=[...linesFor(page)];
+      const index=lines.findIndex(line=>lineId(line)===body.id);
+      if(index<0 || lines[index].text!==body.original)return {status:409};
+      const line=lines[index];
+      if(Date.now()<(line.changedAt||0)+3000)return {status:423};
+      if(body.text.trim())lines[index]={...line,id:lineId(line),text:body.text,changedAt:Date.now()};
+      else lines.splice(index,1);
+      const next={...page,lines,text:lines.map(item=>item.text).join('\n')};
+      await save(next);
+      return {status:200,page:editorView(next,writer)};
+    });
+    return send(result.status,result.page||{});
+  }
   if(route.startsWith('/pages/') && ['PATCH','PUT'].includes(req.method)){
     const p=pages.get(route.slice(7));if(!p)return send(404,{});
     if(!body || typeof body!=='object' || Array.isArray(body))return send(400,{});
@@ -147,6 +172,7 @@ async function handle(req,res){
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
+
 
 
 
