@@ -1,4 +1,4 @@
-app = "diere-caption-studio"
+app = "diere-jamak"
 primary_region = "nrt"
 [http_service]
   internal_port = 8080
