@@ -6,4 +6,5 @@
 <div class="card"><div class="row"><label for="words">자막 입력</label><label class="toggle"><input id="visible" type="checkbox"> 방송에 표시</label></div><textarea id="words" maxlength="2000" placeholder="여기에 입력하면 OBS에 바로 표시됩니다."></textarea></div>
 <p class="hint">OBS에서 브라우저 소스를 추가하고 복사한 주소를 붙여넣으세요. 권장 크기는 1920 × 1080입니다.</p></section>
 <section class="settings"><h2>자막 스타일</h2><p class="sub">프리셋</p><div id="presets"></div><label for="size">글자 크기 <output id="px"></output></label><input type="range" id="size" min="32" max="160"><label for="align">가로 정렬</label><select id="align"><option value="left">왼쪽</option><option value="center">가운데</option><option value="right">오른쪽</option></select><label for="name">페이지 이름</label><input maxlength="64" id="name"></section></main>
-<form id="login" hidden><h1>자막 스튜디오 로그인</h1><label>편집 비밀번호<input type="password" id="password" autocomplete="current-password" required></label><button class="primary">로그인</button></form><script type="module" src="/studio.js"></script></html>
+<form id="login"><h1>편집기 잠금 해제</h1><label>편집 비밀번호<input type="password" id="password" autofocus autocomplete="current-password" required></label><button class="primary">편집 시작</button></form><script type="module" src="/studio.js"></script></html>
+

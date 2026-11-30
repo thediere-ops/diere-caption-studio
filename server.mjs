@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hosted = process.env.NODE_ENV === 'production' || Boolean(process.env.MONGODB_URI);
-const password = process.env.EDITOR_PASSWORD;
-if (hosted && (!password || password.length < 16 || !process.env.MONGODB_URI)) throw Error('Set MONGODB_URI and EDITOR_PASSWORD (16+ characters)');
+const password = process.env.EDITOR_PASSWORD || (!hosted && (await readFile(path.join(root,'.env.editor'),'utf8')).trim());
+if (!password || (hosted && !process.env.MONGODB_URI)) throw Error('Configure an editor password and hosted MongoDB connection');
 const port = Number(process.env.PORT || 4318);
 const filename = path.join(root,'.captions.json');
 const pages = new Map(), streams = new Map(), sessions = new Map();
@@ -63,18 +63,18 @@ async function handle(req,res){
     let data='';for await(const chunk of req){data+=chunk.toString('binary');if(data.length>32000)return send(413,{});}
     try{body=JSON.parse(Buffer.from(data,'binary').toString('utf8'));}catch{return send(400,{});}
   }
-  if(hosted && req.method==='POST' && route==='/login'){
+  if(req.method==='POST' && route==='/login'){
     const key=req.socket.remoteAddress, prior=errors.get(key);
     if(prior?.until>Date.now() && prior.count>=20)return send(429,{});
-    if(!timingSafeEqual(digest(String(body.password)),digest(password))){
+    if(!timingSafeEqual(digest(String(body?.password ?? '')),digest(password))){
       errors.set(key,prior?.until>Date.now()?{...prior,count:prior.count+1}:{count:1,until:Date.now()+60000});return send(401,{});
     }
     errors.delete(key);
     const token=randomBytes(32).toString('hex');sessions.set(token,Date.now()+86400000);
-    res.setHeader('Set-Cookie','studio='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400');return send(200,{});
+    return send(200,{token});
   }
-  const token=(req.headers.cookie||'').match(/(?:^|; )studio=([a-f0-9]+)/)?.[1];
-  if(hosted && !(sessions.get(token)>Date.now()))return send(401,{});
+  const token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  if(!(sessions.get(token)>Date.now()))return send(401,{});
   if(route==='/pages' && req.method==='GET')return send(200,[...pages.values()]);
   if(route==='/pages' && req.method==='POST'){const p={...fresh(),name:'자막 '+(pages.size+1)};await queue(()=>save(p));return send(201,p);}
   if(route.startsWith('/pages/') && req.method==='PUT'){
@@ -86,3 +86,4 @@ async function handle(req,res){
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
+

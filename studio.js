@@ -12,13 +12,14 @@ if(location.pathname==='/overlay'){
     feed.onmessage=e=>paint(document.querySelector('.caption'),JSON.parse(e.data));
   }
 }else{
-  let pages=[],current,busy=false,timer;
+  let pages=[],current,busy=false,timer,token;
   const dirty=new Map();
   const status=t=>$('status').textContent=t;
   const names=['클래식','허니 골드','민트','로즈','라벤더','시네마'];
   async function api(path,method='GET',data){
-    const options={method};
-    if(data){options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data);}
+    const options={method,headers:{}};
+    if(data){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
+    if(token)options.headers.Authorization='Bearer '+token;
     const r=await fetch(path,options);
     if(r.status===401){$('login').hidden=false;$('studio').hidden=true;throw Error('편집 비밀번호를 입력하세요');}
     if(!r.ok)throw Error('연결을 확인하세요');
@@ -69,7 +70,27 @@ if(location.pathname==='/overlay'){
   async function load(){
     try{pages=await api('/pages');$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
   }
-  $('login').onsubmit=async e=>{e.preventDefault();try{await api('/login','POST',{password:$('password').value});$('password').value='';if(current){$('studio').hidden=false;$('login').hidden=true;await flush();}else await load();}catch{status('로그인 실패 · 비밀번호를 확인하세요');}};
+  let unlocking=false, autoTimer;
+  async function unlock(){
+    clearTimeout(autoTimer);
+    if(unlocking || !$('password').value)return;
+    unlocking=true;
+    try{
+      const result=await api('/login','POST',{password:$('password').value});
+      token=result.token;
+      $('password').value='';
+      if(current){$('studio').hidden=false;$('login').hidden=true;await flush();}
+      else await load();
+      $('words').focus();
+    }catch{status('비밀번호를 확인하세요');}
+    finally{unlocking=false;}
+  }
+  $('login').onsubmit=e=>{e.preventDefault();unlock();};
+  $('password').oninput=()=>{
+    clearTimeout(autoTimer);
+    if($('password').value.length===5)autoTimer=setTimeout(unlock,130);
+  };
   window.addEventListener('beforeunload',e=>{if(dirty.size){e.preventDefault();e.returnValue='';}});
-  load();
+  status('편집기 잠김');
 }
+
