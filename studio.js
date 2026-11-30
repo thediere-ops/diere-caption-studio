@@ -1,7 +1,13 @@
 import {controls,fonts,typography} from './typography.js';
 const $=id=>document.getElementById(id);
 function paint(element,p){
-  element.textContent=p.visible?p.text:'';
+  let display=p.text;
+  if(p.parts){
+    const lines=p.parts.map(line=>line.mine?p.text:line.text);
+    if(!p.parts.some(line=>line.mine))lines.push(p.text);
+    display=lines.filter(line=>line.trim()).join('\n');
+  }
+  element.textContent=p.visible?display:'';
   element.className='caption s'+p.style;
   const t=typography(p);
   Object.assign(element.style,{
@@ -144,7 +150,9 @@ if(location.pathname==='/overlay'){
     if(unlocking || !$('password').value)return;
     unlocking=true;
     try{
-      const result=await api('/login','POST',{password:$('password').value});
+      let browserId=localStorage.getItem('caption-writer');
+      if(!browserId){browserId=crypto.randomUUID();localStorage.setItem('caption-writer',browserId);}
+      const result=await api('/login','POST',{password:$('password').value,browserId});
       token=result.token;
       $('password').value='';
       if(current){$('studio').hidden=false;$('login').hidden=true;await flush();}
@@ -162,6 +170,7 @@ if(location.pathname==='/overlay'){
   window.addEventListener('beforeunload',e=>{if(dirty.size||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
+
 
 
 
