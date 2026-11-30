@@ -14,6 +14,7 @@ if(location.pathname==='/overlay'){
 }else{
   let pages=[],current,busy=false,timer,token;
   const dirty=new Map();
+  let inflight;
   const status=t=>$('status').textContent=t;
   const names=['클래식','허니 골드','민트','로즈','라벤더','시네마'];
   async function api(path,method='GET',data){
@@ -21,7 +22,7 @@ if(location.pathname==='/overlay'){
     if(data){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
     if(token)options.headers.Authorization='Bearer '+token;
     const r=await fetch(path,options);
-    if(r.status===401){$('login').hidden=false;$('studio').hidden=true;throw Error('편집 비밀번호를 입력하세요');}
+    if(r.status===401){token=null;$('login').hidden=false;$('studio').hidden=true;throw Error('편집 비밀번호를 입력하세요');}
     if(!r.ok)throw Error('연결을 확인하세요');
     return r.json();
   }
@@ -41,22 +42,54 @@ if(location.pathname==='/overlay'){
     for(const [id,key] of [['words','text'],['size','size'],['align','align'],['name','name']])$(id).value=p[key];
     $('visible').checked=p.visible;nav();preview();
   }
+  function receive(remote,local={}){
+    let p=pages.find(item=>item._id===remote._id);
+    if(!p){pages.push({...remote});nav();return;}
+    if((p.revision||0)>(remote.revision||0))return;
+    const oldName=p.name;
+    Object.assign(p,remote,local);
+    if(oldName!==p.name)nav();
+    if(p!==current)return;
+    for(const [id,key] of [['words','text'],['size','size'],['align','align'],['name','name']]){
+      if($(id).value!==String(p[key]))$(id).value=p[key];
+    }
+    $('visible').checked=p.visible;
+    preview();
+  }
+  async function watch(session){
+    let after='';
+    while(token===session){
+      try{
+        const result=await api('/changes?after='+encodeURIComponent(after));
+        if(token!==session)return;
+        after=result.version;
+        for(const page of result.pages)receive(page,{...(inflight?.id===page._id?inflight.snapshot:{}),...dirty.get(page._id)});
+      }catch(e){
+        if(token!==session)return;
+        status(e.message);await new Promise(resolve=>setTimeout(resolve,1200));
+      }
+    }
+  }
   async function flush(){
     if(busy||!dirty.size)return;
     busy=true;
     try{
       while(dirty.size){
         const [id,snapshot]=dirty.entries().next().value;
-        await api('/pages/'+id,'PUT',snapshot);
-        if(dirty.get(id)===snapshot)dirty.delete(id);
+        inflight={id,snapshot};dirty.delete(id);
+        let saved;
+        try{saved=await api('/pages/'+id,'PATCH',snapshot);}
+        catch(e){dirty.set(id,{...snapshot,...dirty.get(id)});throw e;}
+        inflight=null;receive(saved,dirty.get(id));
+
       }
       status('저장됨');
     }catch(e){status(e.message);clearTimeout(timer);timer=setTimeout(flush,1600);}
-    finally{busy=false;}
+    finally{busy=false;inflight=null;}
   }
   function change(key,value){
     current[key]=value;preview();if(key==='name')nav();
-    dirty.set(current._id,{...current});status('반영 중');flush();
+    dirty.set(current._id,{...dirty.get(current._id),[key]:value});status('반영 중');flush();
   }
   for(const [id,key] of [['words','text'],['align','align'],['name','name']])$(id).oninput=()=>change(key,$(id).value);
   $('size').oninput=()=>change('size',Number($('size').value));
@@ -65,7 +98,7 @@ if(location.pathname==='/overlay'){
     const b=document.createElement('button'),s=document.createElement('span');
     s.className='sample s'+i;s.textContent='가나다';b.append(s,name);b.onclick=()=>change('style',i);$('presets').append(b);
   });
-  $('add').onclick=async()=>{try{const p=await api('/pages','POST',{});pages.push(p);select(p);$('words').focus();}catch(e){status(e.message);}};
+  $('add').onclick=async()=>{try{const p=await api('/pages','POST',{});receive(p);select(pages.find(item=>item._id===p._id));$('words').focus();}catch(e){status(e.message);}};
   $('copy').onclick=async()=>{const url=location.origin+'/overlay#'+current._id;try{await navigator.clipboard.writeText(url);status('OBS 주소 복사됨');}catch{prompt('OBS 브라우저 소스 주소',url);}};
   async function load(){
     try{pages=await api('/pages');$('login').hidden=true;$('studio').hidden=false;select(pages[0]);status('편집 준비됨');}catch(e){status(e.message);}
@@ -81,6 +114,7 @@ if(location.pathname==='/overlay'){
       $('password').value='';
       if(current){$('studio').hidden=false;$('login').hidden=true;await flush();}
       else await load();
+      watch(token);
       $('words').focus();
     }catch{status('비밀번호를 확인하세요');}
     finally{unlocking=false;}
@@ -90,7 +124,6 @@ if(location.pathname==='/overlay'){
     clearTimeout(autoTimer);
     if($('password').value.length===5)autoTimer=setTimeout(unlock,130);
   };
-  window.addEventListener('beforeunload',e=>{if(dirty.size){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('beforeunload',e=>{if(dirty.size||busy){e.preventDefault();e.returnValue='';}});
   status('편집기 잠김');
 }
-
