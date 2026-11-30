@@ -10,6 +10,8 @@ if (!password || (hosted && !process.env.MONGODB_URI)) throw Error('Configure an
 const port = Number(process.env.PORT || 4318);
 const filename = path.join(root,'.captions.json');
 const pages = new Map(), streams = new Map(), sessions = new Map();
+const listeners = new Set();
+let version = randomUUID();
 let collection;
 if (hosted) {
   const { MongoClient } = await import('mongodb');
@@ -22,6 +24,7 @@ if (hosted) {
 }
 const fresh = () => ({_id:randomUUID(),name:'새 자막',text:'',style:0,size:84,align:'center',visible:true});
 async function save(page) {
+  page.revision=(pages.get(page._id)?.revision || 0)+1;
   if(collection) await collection.replaceOne({_id:page._id},page,{upsert:true});
   else {
     const next = new Map(pages).set(page._id,page);
@@ -29,6 +32,8 @@ async function save(page) {
     await rename(filename+'.tmp',filename);
   }
   pages.set(page._id,page);
+  version=randomUUID();
+  for(const notify of listeners)notify();
   for(const stream of streams.get(page._id) || []) stream.write(frame(page));
 }
 function frame(p) {return 'data: '+JSON.stringify({text:p.text,style:p.style,size:p.size,align:p.align,visible:p.visible})+'\n\n';}
@@ -75,15 +80,36 @@ async function handle(req,res){
   }
   const token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
   if(!(sessions.get(token)>Date.now()))return send(401,{});
+  if(route==='/changes' && req.method==='GET'){
+    const reply=()=>{
+      cleanup();
+      if(!(sessions.get(token)>Date.now()))return send(401,{});
+      send(200,{version,pages:[...pages.values()]});
+    };
+    const cleanup=()=>{clearTimeout(timeout);listeners.delete(reply);};
+    const timeout=setTimeout(reply,25000);
+    if(url.searchParams.get('after')!==version)return reply();
+    listeners.add(reply);
+    res.on('close',cleanup);
+    return;
+  }
   if(route==='/pages' && req.method==='GET')return send(200,[...pages.values()]);
   if(route==='/pages' && req.method==='POST'){const p={...fresh(),name:'자막 '+(pages.size+1)};await queue(()=>save(p));return send(201,p);}
-  if(route.startsWith('/pages/') && req.method==='PUT'){
+  if(route.startsWith('/pages/') && ['PATCH','PUT'].includes(req.method)){
     const p=pages.get(route.slice(7));if(!p)return send(404,{});
-    const {text,name,style,size,align,visible}=body;
+    if(!body || typeof body!=='object' || Array.isArray(body))return send(400,{});
+    const keys=['text','name','style','size','align','visible'];
+    const patch=Object.fromEntries(keys.filter(k=>Object.hasOwn(body,k)).map(k=>[k,body[k]]));
+    if(!Object.keys(patch).length)return send(400,{});
+    const {text,name,style,size,align,visible}=req.method==='PATCH'?{...p,...patch}:patch;
     if(typeof text!=='string'||text.length>2000||typeof name!=='string'||name.length>64||!Number.isInteger(style)||style<0||style>5||!Number.isInteger(size)||size<32||size>160||!['left','center','right'].includes(align)||typeof visible!=='boolean')return send(400,{});
-    await queue(()=>save({_id:p._id,text,name,style,size,align,visible}));return send(200,{});
+    const updated=await queue(async()=>{
+      const next={...pages.get(p._id),...patch};
+      await save(next);
+      return next;
+    });
+    return send(200,updated);
   }
   send(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{console.error(err.name);if(!res.headersSent)res.writeHead(500);res.end();})).listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>console.log('Caption Studio listening on port '+port));
-
